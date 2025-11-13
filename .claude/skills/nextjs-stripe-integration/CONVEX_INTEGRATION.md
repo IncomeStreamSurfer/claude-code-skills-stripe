@@ -533,6 +533,10 @@ async function getRawBody(request: NextRequest): Promise<Buffer> {
 /**
  * Handle checkout.session.completed event
  * This is where metadata with userId is available
+ *
+ * ⚠️ CRITICAL: Always use session.customer || ''
+ * One-time payments have session.customer = null
+ * Passing null to Convex causes validation errors!
  */
 async function handleCheckoutSessionCompleted(session: any) {
   console.log('Checkout session completed:', session.id);
@@ -550,7 +554,7 @@ async function handleCheckoutSessionCompleted(session: any) {
       api.stripeWebhook.handleCheckoutSessionCompleted,
       {
         sessionId: session.id,
-        customerId: session.customer || '', // Empty string for one-time
+        customerId: session.customer || '', // ✅ CRITICAL null check for one-time payments
         paymentIntentId: session.payment_intent,
         userId,
       }
@@ -565,6 +569,10 @@ async function handleCheckoutSessionCompleted(session: any) {
 /**
  * Handle payment_intent.succeeded event
  * Fallback - metadata not available here
+ *
+ * ⚠️ CRITICAL: Always use paymentIntent.customer || ''
+ * One-time payments have paymentIntent.customer = null
+ * If you pass null to Convex, validation fails silently!
  */
 async function handlePaymentIntentSucceeded(paymentIntent: any) {
   console.log('Payment intent succeeded:', paymentIntent.id);
@@ -582,7 +590,7 @@ async function handlePaymentIntentSucceeded(paymentIntent: any) {
       api.stripeWebhook.handleCheckoutSessionCompleted,
       {
         sessionId: paymentIntent.id,
-        customerId: paymentIntent.customer || '',
+        customerId: paymentIntent.customer || '', // ✅ CRITICAL null check
         paymentIntentId: paymentIntent.id,
         userId,
       }
