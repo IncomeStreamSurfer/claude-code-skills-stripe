@@ -5,7 +5,22 @@ description: Add Stripe payment processing to Next.js projects. Implement checko
 
 # Next.js + Stripe Integration
 
-This Skill teaches Claude how to implement Stripe payment processing in Next.js projects, including one-time payments, subscriptions, webhooks, and customer management.
+This Skill teaches Claude how to implement Stripe payment processing in Next.js projects, including one-time payments, subscriptions, webhooks, and customer management. Based on real-world implementation experience with modern Stripe APIs and authentication frameworks.
+
+## ⚠️ CRITICAL: Breaking Changes in Modern Stripe.js
+
+**`stripe.redirectToCheckout()` is DEPRECATED and no longer works!**
+
+Modern Stripe implementations use the checkout session URL directly:
+
+```typescript
+// ❌ OLD (BROKEN)
+const { error } = await stripe.redirectToCheckout({ sessionId });
+
+// ✅ NEW (CORRECT)
+const session = await stripe.checkout.sessions.create({...});
+window.location.href = session.url; // Use the URL directly!
+```
 
 ## Quick Start Checklist
 
@@ -13,14 +28,16 @@ When implementing Stripe in a Next.js project:
 
 1. **Install dependencies**: `stripe` and `@stripe/stripe-js`
 2. **Configure environment**: Add `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` and `STRIPE_SECRET_KEY` to `.env.local`
-3. **Create API routes**: Build endpoints for checkout sessions, webhooks, and customer portal
-4. **Build UI**: Create checkout forms and payment pages
-5. **Handle webhooks**: Set up secure webhook handlers for payment events
-6. **Test locally**: Use Stripe CLI for webhook testing
+3. **Access env vars correctly**: Load inside functions, NOT at module level (critical for runtime)
+4. **Create API routes**: Build endpoints for checkout sessions, webhooks, and customer portal
+5. **Build UI**: Create checkout forms and payment pages
+6. **Handle webhooks**: Set up secure webhook handlers for payment events
+7. **Update middleware**: Add payment routes to `unauthenticatedPaths` if using auth middleware
+8. **Test locally**: Use Stripe CLI for webhook testing
 
 ## Core Implementation Patterns
 
-### 1. Environment Setup
+### 1. Environment Setup & Runtime Loading
 
 ```env
 # .env.local
@@ -29,21 +46,46 @@ STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 ```
 
+**CRITICAL**: Access environment variables **inside API route functions**, NOT at module initialization:
+
+```typescript
+// ❌ WRONG - Fails at build/startup
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+export async function POST() { ... }
+
+// ✅ CORRECT - Variables loaded at runtime
+export async function POST(request: NextRequest) {
+  const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
+  if (!stripeSecretKey) {
+    return NextResponse.json({ error: 'API key not configured' }, { status: 500 });
+  }
+  const stripe = new Stripe(stripeSecretKey);
+  // ... rest of function
+}
+```
+
 **Important**: Only use `NEXT_PUBLIC_` prefix for publishable keys. Secret keys stay server-side only.
 
-### 2. One-Time Payments (Checkout)
+### 2. One-Time Payments (Checkout) - Modern Approach
 
 **API Route** (`app/api/checkout/route.ts`):
-- Accept amount and product details
+- Load Stripe with secret key **inside the function**
 - Create a Stripe checkout session with `mode: 'payment'`
-- Return session ID to client
+- Return the full session URL (not just session ID)
 - Verify webhook signatures on payment success
 
-**Client Side**:
-- Load Stripe.js from Stripe's CDN (use singleton pattern)
+```typescript
+// ✅ CORRECT: Load env vars inside function
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+const session = await stripe.checkout.sessions.create({...});
+return NextResponse.json({ url: session.url }); // Return URL directly
+```
+
+**Client Side** (Simplified):
+- NO need to load Stripe.js for basic checkout
 - Call checkout API route
-- Redirect to Stripe Checkout page using session ID
-- Handle success/cancel redirects
+- Redirect to `session.url` directly from response
+- Handle success/cancel redirects via query parameters
 
 ### 3. Subscriptions
 
@@ -78,7 +120,32 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 - Process event and update database
 - Return 200 status to acknowledge
 
-### 5. Customer Portal
+### 5. Authentication Middleware Configuration
+
+**When using WorkOS or similar auth frameworks**, explicitly allow payment routes:
+
+```typescript
+// middleware.ts
+export default authkitMiddleware({
+  eagerAuth: true,
+  middlewareAuth: {
+    enabled: true,
+    unauthenticatedPaths: [
+      '/',
+      '/sign-in',
+      '/sign-up',
+      '/api/checkout',              // Allow unauthenticated checkout
+      '/api/webhooks/stripe',       // Allow webhook delivery
+      '/payment-success',
+      '/payment-cancel',
+    ],
+  },
+});
+```
+
+**Why**: Without this, auth middleware intercepts payment routes, causing CORS errors when the frontend tries to call them.
+
+### 6. Customer Portal
 
 Enable users to manage subscriptions without custom code:
 - Configure Customer Portal in Stripe Dashboard
@@ -101,20 +168,21 @@ Enable users to manage subscriptions without custom code:
 ### Build Checkout Flow (One-Time Payments)
 
 1. Create `app/api/checkout/route.ts`:
-   - Initialize Stripe with secret key
+   - Load Stripe with secret key **inside the function**
    - Accept POST with amount and metadata
    - Create checkout session
-   - Return session ID as JSON
+   - Return session.url directly (not just session ID)
+   - See [API_ROUTES.md](API_ROUTES.md) for complete code
 
 2. Create checkout page:
-   - Load Stripe.js (use singleton for performance)
-   - Get publishable key from environment
+   - Simple button component (no Stripe.js needed for basic flow)
    - Call checkout API route on button click
-   - Use `stripe.redirectToCheckout()` with session ID
+   - Redirect to `response.url` directly
+   - Handle success/cancel via query parameters
 
 3. Create success page:
    - Accepts `session_id` query parameter
-   - Retrieves session details from Stripe
+   - Retrieves session details from Stripe (optional - for confirmation display)
    - Displays confirmation message
    - Can fetch order details from your database
 
